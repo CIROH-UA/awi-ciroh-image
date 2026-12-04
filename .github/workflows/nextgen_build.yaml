@@ -4,12 +4,13 @@ on:
   push:
     branches:
       - ngen-2i2c
-      - ngen-2i2c-update-with-cloudinfra-image
+      - ngen-CACH
     tags:
       - 'v*'
   pull_request:
     branches:
       - ngen-2i2c
+      - ngen-CACH
   workflow_dispatch:
     inputs:
       tag:
@@ -56,9 +57,11 @@ jobs:
             exit 0
           fi
 
-          # Pre-merge beta builds from the cloudinfra update branch
-          if [[ "${GITHUB_REF}" == "refs/heads/ngen-2i2c-update-with-cloudinfra-image" ]]; then
-            echo "value=ngen-2i2c-beta" >> "$GITHUB_OUTPUT"
+          # Pre-release builds of the ngen-bmi image are tagged ngen-CACH-beta.
+          # For the production tag, run this workflow manually on ngen-CACH with
+          # tag "ngen-CACH", or delete this block once the image is final.
+          if [[ "${GITHUB_REF}" == "refs/heads/ngen-CACH" ]]; then
+            echo "value=ngen-CACH-beta" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
