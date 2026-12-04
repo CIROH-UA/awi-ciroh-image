@@ -1,0 +1,6 @@
+{
+  "argv": ["/opt/ngen-bmi/bin/kernel-launcher.sh", "-f", "{connection_file}"],
+  "display_name": "Python (ngen-bmi)",
+  "language": "python",
+  "metadata": {"debugger": true}
+}

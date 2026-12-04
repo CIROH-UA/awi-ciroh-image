@@ -1,19 +1,27 @@
 #!/bin/bash
-set -eo pipefail
+# Smoke tests for the ngen-bmi image; CI runs this with `docker run <image> /tests/test-entrypoint.sh`.
+set -uo pipefail
 
-cd /tests && /srv/conda/envs/notebook/bin/python tests.py -v 2>&1 | tee /tests/pyngiab_tests.log
-# No need to activate the venv since it is done automatically by PyNGIAB
-#source /ngen/.venv/bin/activate && /srv/conda/envs/notebook/bin/python /tests/tests.py -v
+VENV_PYTHON=${NGEN_BMI_VENV:-/opt/ngen-bmi/venv}/bin/python
+status=0
 
-# TEEHR(https://github.com/RTIInternational/teehr/) built-in tests
-# Note: TEEHR tests are non-blocking as they depend on external APIs/network
-cd /tests && \
-    git init teehr \
-    && cd teehr \
-    && git lfs install \
-    && git remote add -f origin https://github.com/RTIInternational/teehr.git \
-    && git config core.sparseCheckout true \
-    && echo "tests/" >> .git/info/sparse-checkout \
-    && git pull origin main
-# Tests need to be executed from a specific directory (Thanks to Matt from RTI for the help)
-cd /tests/teehr/ && /srv/conda/envs/notebook/bin/pytest tests/ 2>&1 | tee /tests/teehr_tests.log || echo "WARNING: TEEHR tests failed (non-blocking)"
+# 1. Image smoke tests (this repo)
+cd /tests && "${VENV_PYTHON}" tests.py -v 2>&1 | tee /tmp/image_tests.log || status=1
+
+# 2. ngen_bmi's own test suite (pkdash/ngen tools/ngen-bmi): unit tests plus the
+#    ngen integration layer (-m ngen). It only writes to pytest's tmp_path, so it
+#    runs in place against the read-only repo.
+echo; echo "===== ngen_bmi package tests (pytest) ====="
+#    Deselected: four tests that check ngen_bmi *remaps* NGIAB paths
+#    (/dmod/shared_libs/..., /dmod/datasets/static) when they don't exist. This
+#    image provides those paths on purpose (NGIAB compatibility), so nothing is
+#    remapped there; the remapping itself is irrelevant in this image.
+cd /ngen/ngen/tools/ngen-bmi && \
+    "${VENV_PYTHON}" -m pytest -p no:cacheprovider -ra \
+        --deselect tests/test_project.py::test_missing_library_is_mapped_to_local_build \
+        --deselect tests/test_project.py::test_missing_parameter_dir_is_replaced_in_written_configs \
+        --deselect tests/test_project.py::test_parameter_dir_edit_combines_with_parameter_changes \
+        --deselect tests/test_project.py::test_parameters_opens_a_localized_copy \
+        2>&1 | tee /tmp/ngen_bmi_pytest.log || status=1
+
+exit ${status}

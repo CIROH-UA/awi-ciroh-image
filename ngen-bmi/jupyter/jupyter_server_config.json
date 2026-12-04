@@ -1,0 +1,5 @@
+{
+  "MultiKernelManager": {
+    "default_kernel_name": "ngen-bmi"
+  }
+}

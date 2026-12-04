@@ -1,0 +1,152 @@
+# ngen-bmi on JupyterHub
+
+This image runs [NextGen (ngen)](https://github.com/pkdash/ngen/tree/ngen-bmi) with the
+**`ngen_bmi`** Python API. With it you set model parameters and run ngen from a notebook or a
+terminal.
+
+## What is installed
+
+| What | Where |
+|---|---|
+| ngen source and build. It is built with BMI C, BMI Fortran, Python, t-route routing, NetCDF, SQLite, UDUNITS and MPI. | `/ngen/ngen` (binary: `/ngen/ngen/cmake_build/ngen`) |
+| `ngen` and `partitionGenerator` commands | `/usr/local/bin` |
+| Model libraries: CFE, Noah-OWP-Modular, PET, TOPMODEL, SLoTH, LASAM, SAC-SMA, Snow17, SoilMoistureProfiles, SoilFreezeThaw | `/ngen/ngen/extern/**/cmake_build/*.so`, and also linked in `/dmod/shared_libs` |
+| Python environment: `ngen_bmi`, `bmi_setup`, the `pymt_*` BMI wrappers and t-route | `/opt/ngen-bmi/venv` |
+| Example notebook | `/opt/ngen-bmi/examples/ngen_bmi_quickstart.ipynb` |
+| Example data: 5 catchments, CFE + Noah + PET + SLoTH | `/ngen/ngen/data/gauge_01073000` |
+| Exact source commits | `/ngen/ngen_url`, `/ngen/bmi_url`, `/ngen/troute_url` |
+
+Parameters can be set through `ngen_bmi` for **CFE, Noah-OWP-Modular, PET and TOPMODEL**; only
+these have a parameter catalog. ngen also runs the other models. Change their parameters in
+their config files.
+
+## Notebook
+
+New notebooks use the **Python (ngen-bmi)** kernel. To start, copy the quickstart into your
+home directory from a terminal, then open it in the file browser. JupyterLab only shows files
+under your home directory.
+
+```bash
+cp -n /opt/ngen-bmi/examples/ngen_bmi_quickstart.ipynb ~/
+```
+
+```python
+from ngen_bmi import Project
+from ngen_bmi.registry import REPO_ROOT          # /ngen/ngen
+from pathlib import Path
+
+gauge = REPO_ROOT / "data/gauge_01073000"
+p = Project.load(gauge / "example_bmi_multi_realization_config_w_routing.json",
+                 hydrofabric=gauge / "gauge_01073000.gpkg", root=REPO_ROOT)
+p.module("cfe").set(satdk=2.0e-5)                # every catchment
+p.module("cfe").set(b=8.0, catchments=["cat-11223"])
+run = p.run(Path.home() / "ngen-bmi-runs/exp1", drop_routing=True)       # serial
+run = p.run(Path.home() / "ngen-bmi-runs/exp1-mpi", drop_routing=True, nprocs=2)  # MPI
+run.catchment("cat-11223")                       # DataFrame of outputs
+```
+
+The full API is documented in `/ngen/ngen/tools/ngen-bmi/README.md`.
+
+## Terminal
+
+In a JupyterLab terminal, `python` is the same environment as the notebook kernel. So the code
+above also runs as a script:
+
+```bash
+python my_experiment.py
+python /ngen/ngen/tools/ngen-bmi/examples/change_parameters.py --out ~/ngen-bmi-runs/example
+ngen --info                                      # build flags
+```
+
+To use a terminal without this environment, run `export NGEN_BMI_NO_ACTIVATE=1` before
+starting a new shell, or call `/srv/conda/envs/notebook/bin/python` directly.
+
+## Why `ngen` is a wrapper
+
+ngen embeds Python, and it must use the Python environment it was built for: the exact same
+Python and NumPy versions, plus t-route. `/usr/local/bin/ngen` puts that environment first on
+`PATH` and then starts the real binary. This works whether ngen is started from the
+notebook, a terminal, the default "Python 3" kernel or `mpirun`. Always call `ngen`, not
+`/ngen/ngen/cmake_build/ngen`.
+
+## Your own data
+
+Prepare a hydrofabric subset, forcings and a realization with
+[NGIAB data preprocess](https://github.com/CIROH-UA/NGIAB_data_preprocess). Run it with `uvx`,
+which keeps it in its own isolated environment; it must not be installed into the ngen-bmi
+environment.
+
+```bash
+uvx --from ngiab-data-preprocess==4.9.4 cli -i gage-10109001 -sfr \
+    --start 2010-10-01 --end 2011-09-30 -o ~/ngen-data/gage-10109001
+```
+
+The first run downloads the CONUS hydrofabric (several GB) into `~/.ngiab/`. Load the result
+with `root=` set to the output folder:
+
+```python
+data = Path.home() / "ngen-data/gage-10109001"
+p = Project.load(data / "config/realization.json",
+                 hydrofabric=data / "config/gage-10109001_subset.gpkg", root=data)
+```
+
+The generated files refer to NGIAB paths (`/dmod/shared_libs/...` and
+`/dmod/datasets/static`). These paths exist in this image, so the files work with `ngen_bmi`
+and with plain `ngen`.
+
+## Routing
+
+ngen is built with t-route, but `ngen_bmi` does not support routing yet, so pass
+`drop_routing=True`. ngen with routing writes t-route's files into its working directory
+(`root`). To run with routing by hand, use a copy of the data in your home directory, not
+`/ngen/ngen`, which is read-only.
+
+## Adding Python packages or models (advanced)
+
+Everything under `/opt` and `/ngen` is read-only and is reset whenever the server restarts.
+Put your own work in your home directory.
+
+- **Python packages.** The shared environment is read-only, so `uv pip install` or
+  `pip install` into it fails with a permission error. Instead, create a personal environment
+  layered on top of the ngen-bmi one, and register it as a kernel:
+
+  ```bash
+  uv venv ~/envs/my-ngen --python /srv/conda/envs/notebook/bin/python --system-site-packages
+  base=$(/opt/ngen-bmi/venv/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')
+  site=$(~/envs/my-ngen/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')
+  echo "import site; site.addsitedir('$base')" > "$site/ngen-bmi-base.pth"
+  uv pip install --python ~/envs/my-ngen/bin/python -c /opt/ngen-bmi/constraints.txt <packages>
+  ~/envs/my-ngen/bin/python -m ipykernel install --user --name my-ngen --display-name "Python (my-ngen)" \
+      --env VIRTUAL_ENV "$HOME/envs/my-ngen" \
+      --env PATH "$HOME/envs/my-ngen/bin:/srv/conda/envs/notebook/bin:/usr/local/bin:/usr/bin:/bin"
+  ```
+
+  - **How the layering works.** The `.pth` file uses `site.addsitedir`, so the ngen-bmi
+    environment, including its editable `ngen_bmi` install, comes after your own packages
+    and before the conda env.
+  - **Keep the constraints file (`-c`).** It holds ngen's NumPy version, `pydantic<2` (for
+    t-route) and `pyarrow<26`. Without it, a package could upgrade one of these, and ngen's
+    embedded Python or routing would break.
+  - **`ngen` follows the active environment.** While your environment is active
+    (`VIRTUAL_ENV` set), the `ngen` wrapper uses it.
+
+- **Models.** The compilers (`gcc`, `g++`, `gfortran`), `cmake`, `ninja`, `pkg-config`, MPI,
+  the NetCDF/HDF5/UDUNITS headers and the BMI headers are all installed. The BMI headers are
+  in `/ngen/ngen/extern/bmi-cxx`, `/ngen/ngen/extern/iso_c_fortran_bmi` and
+  `/ngen/ngen/include`. Build a BMI model library in your home directory, and point
+  `library_file` in the realization at its **absolute** path.
+  - **Setting parameters through `ngen_bmi`** also needs a `pymt_*` wrapper and a `bmi_setup`
+    catalog for the model, plus a `registry=` entry passed to `Project.load`. This is not
+    covered yet; a later version of this image will make it easier.
+
+## Known limitations
+
+- **TOPMODEL.** Its BMI reports the wrong size for its 8 calibration parameters (see
+  `/ngen/ngen/topmodel-issue-ticket.md`). Runs in ngen are fine. Checking a TOPMODEL
+  parameter change with `ngen_bmi`'s `validate()` can fail until the upstream fix lands.
+- **CFE `max_gw_storage`.** It is always applied by editing the config file (see
+  `/ngen/ngen/cfe-issue-ticket.md`).
+- **`ngen_bmi` does not support yet:**
+  - realizations that already have a per-`catchments` block;
+  - changing the simulation period through the API;
+  - routing.

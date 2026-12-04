@@ -1,0 +1,24 @@
+#!/bin/bash
+# ngen launcher.
+#
+# ngen embeds Python and requires the exact Python and NumPy versions it was
+# built with. On Linux it appends $VIRTUAL_ENV's site-packages to the *end* of
+# sys.path, so the venv only takes effect when its bin/ comes first on PATH:
+# the embedded interpreter then finds the venv's python and pyvenv.cfg. This
+# wrapper guarantees that, whether ngen is started from a notebook (any kernel),
+# a terminal, ngen_bmi or mpirun.
+#
+# An already-active venv is respected only if it is built on the interpreter
+# ngen was compiled against (e.g. a personal venv layered on the ngen-bmi one);
+# anything else would abort ngen with a Python version mismatch, so the shared
+# ngen-bmi venv is used instead.
+NGEN_PYTHON_HOME=/srv/conda/envs/notebook/bin
+if [ -n "${VIRTUAL_ENV:-}" ] && [ -x "${VIRTUAL_ENV}/bin/python" ] && \
+   grep -Eq "^home *= *${NGEN_PYTHON_HOME}/?\$" "${VIRTUAL_ENV}/pyvenv.cfg" 2>/dev/null; then
+    venv="${VIRTUAL_ENV}"
+else
+    venv="${NGEN_BMI_VENV:-/opt/ngen-bmi/venv}"
+fi
+export VIRTUAL_ENV="${venv}"
+export PATH="${venv}/bin:${PATH}"
+exec /ngen/ngen/cmake_build/ngen "$@"
