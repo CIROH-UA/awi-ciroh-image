@@ -308,6 +308,16 @@ RUN cp /opt/ngen-bmi/profile.d/zz-ngen-bmi.sh /etc/profile.d/zz-ngen-bmi.sh && \
 COPY ngen-bmi/README.md /opt/ngen-bmi/README.md
 COPY ngen-bmi/examples/ /opt/ngen-bmi/examples/
 
+# Make uv/uvx in user sessions prefer the image's Pythons over uv-managed ones
+# (e.g. for `uvx --from ngiab-data-preprocess ...`). Otherwise uv may pick a
+# uv-managed Python left in the persistent home volume whose SQLite lacks the
+# R*Tree module, which ngiab-data-preprocess needs for GeoPackage subsetting
+# ("no such module: rtree"). Conda's Python has R*Tree. Unlike pinning UV_PYTHON,
+# this still honours .python-version / requires-python (uv falls back to a
+# managed Python when no image Python satisfies them) and leaves `uv pip`
+# targeting the active venv.
+ENV UV_PYTHON_PREFERENCE=system
+
 COPY ./tests /tests
 RUN chmod +x /tests/test-entrypoint.sh && \
     chown -R ${NB_USER}:${NB_USER} /home/${NB_USER} /tests

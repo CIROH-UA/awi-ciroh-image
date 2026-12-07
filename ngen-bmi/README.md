@@ -81,6 +81,11 @@ uvx --from ngiab-data-preprocess==4.9.4 cli -i gage-10109001 -sfr \
     --start 2010-10-01 --end 2011-09-30 -o ~/ngen-data/gage-10109001
 ```
 
+The image sets `UV_PYTHON_PREFERENCE=system`, so `uvx` prefers the image's conda Python,
+whose SQLite has the R*Tree module the tool needs, over a Python that uv downloaded. If you
+see `no such module: rtree`, pass the conda interpreter explicitly with
+`--python /srv/conda/envs/notebook/bin/python`.
+
 The first run downloads the CONUS hydrofabric (several GB) into `~/.ngiab/`. Load the result
 with `root=` set to the output folder:
 
