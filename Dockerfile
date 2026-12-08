@@ -214,11 +214,16 @@ RUN find /ngen/ngen/cmake_build /ngen/ngen/extern -name 'lib*.so*' -printf '%h\n
     ldconfig
 
 # NGIAB-compatible paths, so realizations produced by ngiab-data-preprocess
-# (library_file=/dmod/shared_libs/..., Noah parameter_dir=/dmod/datasets/static)
-# also run with plain `ngen`. ngen_bmi remaps these paths on its own.
-RUN mkdir -p /dmod/shared_libs /dmod/datasets && \
+# (library_file=/dmod/shared_libs/..., Noah parameter_dir=/dmod/datasets/static/,
+# LASAM/CASAM soil_params_file=/dmod/datasets/static/vG_default_params.dat)
+# also run with plain `ngen`. ngen_bmi remaps these paths on its own when they
+# are missing. /dmod/datasets/static is a directory of links (Noah's parameter
+# tables plus LASAM's soil parameters), so nothing is added to the ngen tree.
+RUN mkdir -p /dmod/shared_libs /dmod/datasets/static && \
     find /ngen/ngen/extern -path '*/cmake_build/*' -name 'lib*.so*' -exec ln -sf {} /dmod/shared_libs/ \; && \
-    ln -s /ngen/ngen/extern/noah-owp-modular/noah-owp-modular/parameters /dmod/datasets/static
+    ln -s /ngen/ngen/extern/noah-owp-modular/noah-owp-modular/parameters/* /dmod/datasets/static/ && \
+    vg=/ngen/ngen/extern/lgar-c/LGAR-C/data/vG_default_params.dat && \
+    test -f ${vg} && ln -s ${vg} /dmod/datasets/static/
 
 # Support files: ngen wrapper, kernel launcher, shell activation, build script
 # (docs and examples are copied at the end, to keep this layer cache stable)

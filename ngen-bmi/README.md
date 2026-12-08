@@ -16,8 +16,8 @@ terminal.
 | Example data: 5 catchments, CFE + Noah + PET + SLoTH | `/ngen/ngen/data/gauge_01073000` |
 | Exact source commits | `/ngen/ngen_url`, `/ngen/bmi_url`, `/ngen/troute_url` |
 
-Parameters can be set through `ngen_bmi` for **CFE, Noah-OWP-Modular, PET and TOPMODEL**; only
-these have a parameter catalog. ngen also runs the other models. Change their parameters in
+Parameters can be set through `ngen_bmi` for **CFE, Noah-OWP-Modular, PET, TOPMODEL,
+SoilMoistureProfiles, SoilFreezeThaw and LASAM**; only these have a parameter catalog. ngen also runs the other models. Change their parameters in
 their config files.
 
 ## Notebook
@@ -96,7 +96,8 @@ p = Project.load(data / "config/realization.json",
 ```
 
 The generated files refer to NGIAB paths (`/dmod/shared_libs/...` and
-`/dmod/datasets/static`). These paths exist in this image, so the files work with `ngen_bmi`
+`/dmod/datasets/static`, which holds Noah's parameter tables and LASAM's
+`vG_default_params.dat`). These paths exist in this image, so the files work with `ngen_bmi`
 and with plain `ngen`.
 
 ## Routing

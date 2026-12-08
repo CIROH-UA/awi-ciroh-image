@@ -12,8 +12,9 @@ cd /tests && "${VENV_PYTHON}" tests.py -v 2>&1 | tee /tmp/image_tests.log || sta
 #    ngen integration layer (-m ngen). It only writes to pytest's tmp_path, so it
 #    runs in place against the read-only repo.
 echo; echo "===== ngen_bmi package tests (pytest) ====="
-#    Deselected: four tests that check ngen_bmi *remaps* NGIAB paths
-#    (/dmod/shared_libs/..., /dmod/datasets/static) when they don't exist. This
+#    Deselected: six tests that check ngen_bmi *remaps* NGIAB paths
+#    (/dmod/shared_libs/..., /dmod/datasets/static/, and LASAM's
+#    /dmod/datasets/static/vG_default_params.dat) when they don't exist. This
 #    image provides those paths on purpose (NGIAB compatibility), so nothing is
 #    remapped there; the remapping itself is irrelevant in this image.
 cd /ngen/ngen/tools/ngen-bmi && \
@@ -22,6 +23,8 @@ cd /ngen/ngen/tools/ngen-bmi && \
         --deselect tests/test_project.py::test_missing_parameter_dir_is_replaced_in_written_configs \
         --deselect tests/test_project.py::test_parameter_dir_edit_combines_with_parameter_changes \
         --deselect tests/test_project.py::test_parameters_opens_a_localized_copy \
+        --deselect tests/test_project.py::test_lasam_parameters_edit_ngiab_casam_configs \
+        --deselect tests/test_project.py::test_missing_config_file_is_mapped_to_local_file \
         2>&1 | tee /tmp/ngen_bmi_pytest.log || status=1
 
 exit ${status}

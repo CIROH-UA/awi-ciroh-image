@@ -70,6 +70,9 @@ class TestModelLibraries(unittest.TestCase):
                 self.assertTrue(Path("/dmod/shared_libs", name).resolve().is_file())
         tables = list(Path("/dmod/datasets/static").glob("*.TBL"))
         self.assertTrue(tables, "/dmod/datasets/static has no Noah *.TBL files")
+        # LASAM/CASAM soil_params_file in ngiab-data-preprocess realizations
+        soil = Path("/dmod/datasets/static/vG_default_params.dat")
+        self.assertTrue(soil.resolve().is_file(), f"{soil} does not resolve to a file")
 
 
 class TestTroute(unittest.TestCase):

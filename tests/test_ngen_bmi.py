@@ -47,6 +47,76 @@ class TestNgenBmiEnvironment(unittest.TestCase):
                     self.assertNotIn("not found", ldd.stdout, ldd.stdout)
 
 
+# Models whose bmi_setup catalogs arrived after the example realization was
+# written (it has none of them): (sample config, working directory), relative to
+# the repo; the same configs pkdash/ngen's `make test-ngen-bmi` uses.
+CATALOG_SAMPLES = {
+    "smp": ("extern/SoilMoistureProfiles/SoilMoistureProfiles/configs/config_conceptual.txt", None),
+    "sft": ("extern/SoilFreezeThaw/SoilFreezeThaw/configs/laramie_config.txt",
+            "extern/SoilFreezeThaw/SoilFreezeThaw"),
+    "lasam": ("extern/lgar-c/LGAR-C/configs/config_lasam_Phillipsburg.txt", "extern/lgar-c/LGAR-C"),
+}
+
+
+class TestNewCatalogModels(unittest.TestCase):
+    """SMP, SFT and LASAM through bmi_setup on the real wrappers and libraries.
+
+    ngen_bmi's own pytest suite checks how it writes their configs, with fake
+    inputs; this checks the compiled models agree with the catalogs."""
+
+    @staticmethod
+    def sample(key):
+        config, workdir = CATALOG_SAMPLES[key]
+        config = NGEN_REPO / config
+        return config, (NGEN_REPO / workdir) if workdir else config.parent
+
+    def test_catalog_matches_library(self):
+        import numpy as np
+        from bmi_setup import open_model
+        for key in CATALOG_SAMPLES:
+            with self.subTest(model=key):
+                config, workdir = self.sample(key)
+                with open_model(key, config, workdir) as m:     # raises CatalogMismatch
+                    params = m.catalog.bmi_parameters()
+                    self.assertGreater(len(params), 0)
+                    for p in params:
+                        value = m.get(p.name)
+                        m.set(p.name, value)                    # same value: must be accepted
+                        np.testing.assert_array_equal(m.get(p.name), value, err_msg=p.name)
+
+    def test_config_edits_reach_the_model(self):
+        """ngen_bmi's default route edits the config; the model must read the
+        edited value under the catalog's name (as ngen_bmi's validate() checks)."""
+        import numpy as np
+        from bmi_setup import KeyValueConfig, load_catalog, open_model
+        for key in CATALOG_SAMPLES:
+            config, workdir = self.sample(key)
+            catalog = load_catalog(key)
+            original = KeyValueConfig.read(config)
+            edits = {}                                          # parameter name -> new value
+            for p in catalog:
+                if not (p.bmi and p.config_key and p.length == 1 and p.config_key in original):
+                    continue
+                try:
+                    current = float(original.get(p.config_key))
+                except ValueError:                              # e.g. "bmi": set at run time
+                    continue
+                if current:
+                    edits[p.name] = current * 1.1
+            with self.subTest(model=key):
+                self.assertTrue(edits, f"{key}: no scalar catalog parameter in {config.name}")
+                edited = KeyValueConfig.read(config)
+                for name, value in edits.items():
+                    edited.set(catalog[name].config_key, value)
+                with tempfile.TemporaryDirectory(prefix=f"ngen-bmi-{key}-") as tmp:
+                    path = edited.write(Path(tmp) / config.name)
+                    with open_model(key, path, workdir) as m:
+                        for name, value in edits.items():
+                            np.testing.assert_allclose(
+                                m.get(name), [value], rtol=1e-6,
+                                err_msg=f"{key}: {name} ({catalog[name].config_key})")
+
+
 class TestNgenBmiRuns(unittest.TestCase):
 
     @classmethod
@@ -76,8 +146,8 @@ class TestNgenBmiRuns(unittest.TestCase):
 
     def test_parameter_change_changes_flow(self):
         p = load_project()
-        p.module("cfe").set(satdk=2.0e-5, b=8.0)                       # model_params route
-        p.module("cfe").set(max_gw_storage=0.02)                       # init_config route
+        p.module("cfe").set(satdk=2.0e-5, b=8.0, route="model_params")  # model_params route (forced)
+        p.module("cfe").set(max_gw_storage=0.02)                       # init_config route (default)
         p.module("noah").set(SMCMAX=0.40)                              # per soil layer
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
