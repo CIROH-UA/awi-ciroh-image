@@ -8,9 +8,10 @@ status=0
 # 1. Image smoke tests (this repo)
 cd /tests && "${VENV_PYTHON}" tests.py -v 2>&1 | tee /tmp/image_tests.log || status=1
 
-# 2. ngen_bmi's own test suite (pkdash/ngen tools/ngen-bmi): unit tests plus the
-#    ngen integration layer (-m ngen). It only writes to pytest's tmp_path, so it
-#    runs in place against the read-only repo.
+# 2. ngen_bmi's own test suite (pkdash/ngen tools/ngen-bmi), all of it: unit
+#    tests plus the ngen integration layers (markers `ngen` and `routing`; no -m
+#    filter, so the routed runs are included). It only writes to pytest's
+#    tmp_path, so it runs in place against the read-only repo.
 echo; echo "===== ngen_bmi package tests (pytest) ====="
 #    Deselected: six tests that check ngen_bmi *remaps* NGIAB paths
 #    (/dmod/shared_libs/..., /dmod/datasets/static/, and LASAM's

@@ -40,9 +40,10 @@ p = Project.load(gauge / "example_bmi_multi_realization_config_w_routing.json",
                  hydrofabric=gauge / "gauge_01073000.gpkg", root=REPO_ROOT)
 p.module("cfe").set(satdk=2.0e-5)                # every catchment
 p.module("cfe").set(b=8.0, catchments=["cat-11223"])
-run = p.run(Path.home() / "ngen-bmi-runs/exp1", drop_routing=True)       # serial
-run = p.run(Path.home() / "ngen-bmi-runs/exp1-mpi", drop_routing=True, nprocs=2)  # MPI
+run = p.run(Path.home() / "ngen-bmi-runs/exp1")                  # serial, with t-route
+run = p.run(Path.home() / "ngen-bmi-runs/exp1-mpi", nprocs=2)    # MPI, with t-route
 run.catchment("cat-11223")                       # DataFrame of outputs
+run.segment("wb-11224")                          # routed flow at the outlet
 ```
 
 The full API is documented in `/ngen/ngen/tools/ngen-bmi/README.md`.
@@ -102,10 +103,31 @@ and with plain `ngen`.
 
 ## Routing
 
-ngen is built with t-route, but `ngen_bmi` does not support routing yet, so pass
-`drop_routing=True`. ngen with routing writes t-route's files into its working directory
-(`root`). To run with routing by hand, use a copy of the data in your home directory, not
-`/ngen/ngen`, which is read-only.
+t-route is built from the ngen checkout's own `extern/t-route` submodule, so it always matches
+the ngen commit in the image (`/ngen/troute_url` names the exact commit).
+
+A realization with a `routing` block runs t-route after the catchment simulation, serially or
+with `nprocs=N` (t-route runs on rank 0 once every rank has finished). `drop_routing=True` skips
+t-route, which is much faster, for example in parameter sweeps where only catchment outputs
+matter.
+
+```python
+run = p.run(Path.home() / "ngen-bmi-runs/exp1")
+run.routing()        # time, feature_id, flow (m3/s), velocity (m/s), depth (m): every segment
+run.segment(11223)   # one segment; also "wb-11223" or "cat-11223"
+run.chanobs()        # time, feature_id, streamflow at gaged segments
+run.routing_config   # run_dir/routing_config.yaml, the t-route config this run used
+```
+
+Each run gets its own t-route config, `run_dir/routing_config.yaml`. Its input paths point at
+`root`, its period (`start_datetime`, `nts`) comes from the realization's `time` block, and every
+file t-route writes (nexus parquet files, `Chanobs.nc`, `troute/`, logs) goes into `run_dir`. So
+routed runs work against the read-only `/ngen/ngen`. To change a t-route setting for one run,
+pass `routing_overrides`, e.g. `p.run(..., routing_overrides={"compute_parameters":
+{"cpu_pool": 4}})`; see `/ngen/ngen/tools/ngen-bmi/README.md`.
+
+A 2-day routed run of the example takes noticeably longer than an unrouted one, mostly while
+t-route starts up.
 
 ## Adding Python packages or models (advanced)
 
@@ -154,5 +176,4 @@ Put your own work in your home directory.
   `/ngen/ngen/cfe-issue-ticket.md`).
 - **`ngen_bmi` does not support yet:**
   - realizations that already have a per-`catchments` block;
-  - changing the simulation period through the API;
-  - routing.
+  - changing the simulation period through the API.
