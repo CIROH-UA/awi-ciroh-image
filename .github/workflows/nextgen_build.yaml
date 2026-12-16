@@ -110,6 +110,9 @@ jobs:
         id: smoke-tests
         if: github.event_name == 'pull_request'
         timeout-minutes: 30
+        # Explicit bash runs with -eo pipefail, so a test failure fails this step
+        # despite the `| tee` (the implicit default shell has no pipefail).
+        shell: bash
         run: |
           IMAGE="quay.io/${{ env.QUAY_ORG }}/${{ env.IMAGE_NAME }}:${{ steps.tag.outputs.value }}"
           docker run --rm "$IMAGE" /tests/test-entrypoint.sh 2>&1 | tee /tmp/test-results.log
