@@ -1,7 +1,7 @@
 ##########
 # ngen-bmi JupyterHub (2i2c / CIROH) user image
 #
-# Builds NextGen (ngen) from pkdash/ngen@ngen-bmi with BMI C, BMI Fortran,
+# Builds NextGen (ngen) from pkdash/ngen@ngen-bmi-troute with BMI C, BMI Fortran,
 # embedded Python, t-route routing and MPI, together with the hydrological
 # models ngen-bmi supports (all except UEB), the pymt_* Python BMI wrappers
 # (pkdash/BMI) and the `ngen_bmi` Python API. Users set model parameters and
@@ -13,8 +13,11 @@
 #
 # Stage graph:
 #   toolchain -> base -> ngen_clone -> ngen_build ---\
-#   toolchain -> base -> troute_build ---------------- > final (toolchain + build outputs)
+#                        ngen_clone -> troute_build -- > final (toolchain + build outputs)
 #   toolchain ---------------------------------------/
+#
+# t-route is built from ngen's own extern/t-route submodule, so the routing
+# code always matches the ngen commit it is compiled into.
 ##########
 ARG BASE_IMAGE=pangeo/pangeo-notebook:2024.04.08
 
@@ -46,48 +49,25 @@ RUN boost=$(grep -m1 '#define BOOST_VERSION ' ${BOOST_ROOT}/include/boost/versio
 ###################################
 FROM toolchain AS base
 
-# Which ngen and t-route get compiled in.
-# NOTE: the fork's own extern/t-route submodule pins an obsolete t-route layout
-# (no compiler.sh / troute-* packages), so t-route comes from CIROH-UA instead,
-# exactly as in the previous (NGIAB) version of this image.
-ENV NGEN_REPO=pkdash/ngen \
-    NGEN_BRANCH=ngen-bmi \
-    TROUTE_REPO=CIROH-UA/t-route \
-    TROUTE_BRANCH=ngiab
+# Which ngen gets compiled in (and, through its extern/t-route submodule, which
+# t-route). The default is the branch with ngen_bmi's routing support; CI can't
+# pass build args, so the default is what CI builds and tests. Override with
+# e.g. --build-arg NGEN_BRANCH=ngen-bmi.
+ARG NGEN_REPO=pkdash/ngen
+ARG NGEN_BRANCH=ngen-bmi-troute
+ENV NGEN_REPO=${NGEN_REPO} \
+    NGEN_BRANCH=${NGEN_BRANCH}
 
 # Make RUN commands use the conda "notebook" env (the Python ngen embeds)
 SHELL ["mamba", "run", "--no-capture-output", "-n", "notebook", "/bin/bash", "-o", "pipefail", "-c"]
-
-###################################
-FROM base AS troute_build
-WORKDIR /ngen/t-route
-ENV NETCDF=/usr/include
-RUN pip3 install uv
-ADD https://api.github.com/repos/${TROUTE_REPO}/git/refs/heads/${TROUTE_BRANCH} /tmp/troute_version.json
-RUN git clone --depth 1 --single-branch --branch $TROUTE_BRANCH https://github.com/$TROUTE_REPO.git . && \
-    git submodule update --init --depth 1
-# Record the exact commit built, for provenance in the final image
-RUN echo "$(git remote get-url origin | sed 's/\.git$//')/tree/$(git rev-parse HEAD)" > /tmp/troute_url
-RUN uv pip install --system -r requirements.txt && \
-    uv pip install --system build wheel
-RUN sed -i 's/build_[a-z]*=/#&/' compiler.sh && ./compiler.sh no-e
-# `mamba run` activates the env's conda compilers, which override CC/CXX with a
-# conda cross-gcc that can't link against the system libgcc; force the system ones.
-RUN export CC=/usr/bin/gcc CXX=/usr/bin/g++ && \
-    uv pip install --system --config-setting='--build-option=--use-cython' src/troute-network/ && \
-    uv build --wheel --config-setting='--build-option=--use-cython' src/troute-network/ && \
-    uv pip install --system --no-build-isolation --config-setting='--build-option=--use-cython' src/troute-routing/ && \
-    uv build --wheel --no-build-isolation --config-setting='--build-option=--use-cython' src/troute-routing/ && \
-    uv build --wheel --no-build-isolation src/troute-config/ && \
-    uv build --wheel --no-build-isolation src/troute-nwm/
 
 ###################################
 FROM base AS ngen_clone
 WORKDIR /ngen
 ADD https://api.github.com/repos/${NGEN_REPO}/git/refs/heads/${NGEN_BRANCH} /tmp/ngen_version.json
 # Only the submodules this image builds. Left out on purpose: test/googletest
-# (tests off), extern/t-route (obsolete pin, see above), extern/lstm,
-# extern/dhbv2, extern/summa, extern/ueb-bmi and extern/ewts (not in this image).
+# (tests off), extern/lstm, extern/dhbv2, extern/summa, extern/ueb-bmi and
+# extern/ewts (not in this image).
 RUN git clone --depth 1 --single-branch --branch $NGEN_BRANCH https://github.com/$NGEN_REPO.git ngen && \
     cd ngen && \
     git submodule update --init --recursive --depth 1 -- \
@@ -103,8 +83,33 @@ RUN git clone --depth 1 --single-branch --branch $NGEN_BRANCH https://github.com
         extern/SoilFreezeThaw/SoilFreezeThaw \
         extern/SoilMoistureProfiles/SoilMoistureProfiles \
         extern/sac-sma \
-        extern/snow17 && \
+        extern/snow17 \
+        extern/t-route && \
     echo "$(git remote get-url origin | sed 's/\.git$//')/tree/$(git rev-parse HEAD)" > /ngen/ngen_url
+
+###################################
+# t-route, built from ngen's extern/t-route submodule (the commit the ngen
+# branch pins). Its wheels are installed into the ngen-bmi venv in `final`.
+FROM ngen_clone AS troute_build
+WORKDIR /ngen/ngen/extern/t-route
+ENV NETCDF=/usr/include
+RUN pip3 install uv
+# Record the exact t-route commit built, for provenance in the final image
+RUN test -f compiler.sh || { echo "extern/t-route has no compiler.sh: the ngen branch pins an obsolete t-route"; exit 1; } && \
+    echo "$(git remote get-url origin | sed 's/\.git$//')/tree/$(git rev-parse HEAD)" > /tmp/troute_url && \
+    cat /tmp/troute_url
+RUN uv pip install --system -r requirements.txt && \
+    uv pip install --system build wheel
+RUN sed -i 's/build_[a-z]*=/#&/' compiler.sh && ./compiler.sh no-e
+# `mamba run` activates the env's conda compilers, which override CC/CXX with a
+# conda cross-gcc that can't link against the system libgcc; force the system ones.
+RUN export CC=/usr/bin/gcc CXX=/usr/bin/g++ && \
+    uv pip install --system --config-setting='--build-option=--use-cython' src/troute-network/ && \
+    uv build --wheel --config-setting='--build-option=--use-cython' src/troute-network/ && \
+    uv pip install --system --no-build-isolation --config-setting='--build-option=--use-cython' src/troute-routing/ && \
+    uv build --wheel --no-build-isolation --config-setting='--build-option=--use-cython' src/troute-routing/ && \
+    uv build --wheel --no-build-isolation src/troute-config/ && \
+    uv build --wheel --no-build-isolation src/troute-nwm/
 
 ###################################
 FROM ngen_clone AS ngen_build
@@ -204,7 +209,7 @@ ENV PATH=${NB_PYTHON_PREFIX}/bin:$PATH \
 # ngen_bmi locates the repo from its own (editable) install location, and the
 # realizations in the repo use repo-relative library paths.
 COPY --from=ngen_build /ngen /ngen
-COPY --from=troute_build /ngen/t-route/src/troute-*/dist/*.whl /tmp/troute-wheels/
+COPY --from=troute_build /ngen/ngen/extern/t-route/src/troute-*/dist/*.whl /tmp/troute-wheels/
 COPY --from=troute_build /tmp/troute_url /ngen/troute_url
 
 # Make every model library loadable without LD_LIBRARY_PATH

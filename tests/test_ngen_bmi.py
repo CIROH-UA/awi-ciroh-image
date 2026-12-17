@@ -1,4 +1,4 @@
-"""ngen_bmi end to end: wrappers, parameter catalog, serial and MPI runs.
+"""ngen_bmi end to end: wrappers, parameter catalog, serial, MPI and routed runs.
 Runs in the ngen-bmi venv (see test-entrypoint.sh)."""
 import importlib
 import sys
@@ -166,6 +166,89 @@ class TestNgenBmiRuns(unittest.TestCase):
                 a = self.baseline.catchment(cat).drop(columns=["Time"], errors="ignore")
                 b = parallel.catchment(cat).drop(columns=["Time"], errors="ignore")
                 self.assertTrue(a.equals(b), f"{cat}: serial and MPI outputs differ")
+
+
+# Routed runs: 2 days (48 hourly outputs); most of their time is t-route starting up
+ROUTED_END_TIME = "2015-12-02 23:00:00"
+SEGMENTS = [11223, 11224, 11371, 11410, 11509]
+
+
+def root_state():
+    """Every file under the repo root's example folder (size, mtime) and the repo
+    root's own entries: what a t-route path left relative would change."""
+    gauge = REALIZATION.parent
+    files = {(str(p.relative_to(gauge)), p.stat().st_size, p.stat().st_mtime_ns)
+             for p in gauge.rglob("*") if p.is_file()}
+    return files, set(p.name for p in NGEN_REPO.iterdir())
+
+
+class TestNgenBmiRoutedRuns(unittest.TestCase):
+    """Project.run with the example's routing block: ngen runs t-route (built from
+    the ngen checkout's extern/t-route) and every routed file lands in run_dir,
+    under $HOME, with the repo root left untouched (it is read-only here)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.root_before = root_state()
+        cls.tmp = tempfile.TemporaryDirectory(prefix="ngen-bmi-routed-", dir=Path.home())
+        cls.runs = Path(cls.tmp.name)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            cls.base = cls.load().run(cls.runs / "base")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    @staticmethod
+    def load():
+        from ngen_bmi import Project
+        p = Project.load(REALIZATION, hydrofabric=GPKG, root=NGEN_REPO)
+        p.realization["time"]["end_time"] = ROUTED_END_TIME
+        return p
+
+    def run_quietly(self, project, name, **kwargs):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return project.run(self.runs / name, **kwargs)
+
+    def test_root_is_read_only(self):
+        import os
+        self.assertFalse(os.access(NGEN_REPO, os.W_OK), f"{NGEN_REPO} should be read-only for the user")
+
+    def test_routed_output(self):
+        df = self.base.routing()
+        self.assertEqual(list(df.columns), ["time", "feature_id", "flow", "velocity", "depth"])
+        self.assertEqual(sorted(df["feature_id"].unique()), SEGMENTS)
+        self.assertEqual(len(df), len(SEGMENTS) * 48)
+        self.assertTrue(df["flow"].notna().all() and (df["flow"] >= 0).all() and df["flow"].max() > 0)
+        self.assertEqual(len(self.base.segment("wb-11223")), 48)
+        self.assertEqual(list(self.base.chanobs().columns), ["time", "feature_id", "streamflow"])
+
+    def test_routed_files_stay_in_run_dir(self):
+        run_dir = self.base.run_dir
+        self.assertTrue(self.base.routing_config.is_file())
+        self.assertEqual(len(list((run_dir / "troute").glob("troute_output_*.nc"))), 1)
+        self.assertTrue((run_dir / "Chanobs.nc").is_file())
+        self.assertEqual(len(list(run_dir.glob("*NEXOUT.parquet"))), 48)
+        self.assertNotIn("Unable to import a supported routing module", self.base.log.read_text())
+
+    def test_parameter_change_reaches_the_routed_flow(self):
+        p = self.load()
+        p.module("cfe").set(satdk=2.0e-05)
+        changed = self.run_quietly(p, "satdk")
+        a, b = self.base.routing(), changed.routing()
+        self.assertTrue(a[["time", "feature_id"]].equals(b[["time", "feature_id"]]))
+        self.assertFalse(a["flow"].equals(b["flow"]), "routed flow did not change with CFE satdk")
+
+    def test_parallel_routed_run_matches_serial(self):
+        parallel = self.run_quietly(self.load(), "mpi2", nprocs=2)     # t-route runs on rank 0
+        self.assertTrue(parallel.routing().equals(self.base.routing()),
+                        "serial and MPI routed outputs differ")
+
+    def test_zz_nothing_written_to_root(self):
+        """Named to run last in this class (unittest sorts by name): after every run."""
+        self.assertEqual(root_state(), self.root_before)
 
 
 if __name__ == "__main__":
