@@ -176,8 +176,7 @@ git clone -b ngen-plugin https://github.com/UCHIC/ueb_bmi.git ~/ueb_bmi
 CMAKE_GENERATOR=Ninja ngen-bmi plugin install ~/ueb_bmi
 ngen-bmi plugin list
 
-env -u PROJ_DATA -u PROJ_LIB -u GDAL_DATA \
-    ngen-bmi plugin prepare ueb --gpkg basin.gpkg --forcing forcings.nc \
+ngen-bmi plugin prepare ueb --gpkg basin.gpkg --forcing forcings.nc \
     --start 2010-12-01 --end 2011-01-31 --out ~/runs/basin-ueb --ids cat-1,cat-2 -- --synthetic
 ngen-bmi plugin run ~/runs/basin-ueb
 ```
@@ -186,8 +185,6 @@ ngen-bmi plugin run ~/runs/basin-ueb
   others.
 - **`CMAKE_GENERATOR=Ninja`** avoids a `write jobserver: Bad file descriptor` error when a model
   that uses MPI is built with `make`.
-- **`env -u PROJ_DATA ...`** is for prepare tools with their own Python environment. Otherwise they
-  read this image's PROJ database and can fail with `The EPSG code is unknown`.
 - **Forcing times.** UEB's prepare tool expects `Time` in seconds since 1970. The example
   `/ngen/ngen/data/gauge_01073000/forcing.nc` stores nanoseconds, so it does not work unconverted.
 - **Where things go.** Plugins are registered in `~/.local/share/ngen/plugins`, and the built model
@@ -207,12 +204,8 @@ ngen-bmi plugin run ~/runs/basin-ueb
 Install the plugin first, as above, then start (or restart) the **Python (ngen-bmi)** kernel:
 
 ```python
-import os
 from pathlib import Path
 from ngen_bmi import Project, plugins
-
-for v in ("PROJ_DATA", "PROJ_LIB", "GDAL_DATA"):   # same purpose as `env -u` above
-    os.environ.pop(v, None)
 
 run = plugins.prepare("ueb", gpkg="basin.gpkg", forcing="forcings.nc",
                       start="2010-12-01", end="2011-01-31",
