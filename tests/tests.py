@@ -7,6 +7,7 @@ SUITES = [
     ("Jupyter, terminal and HydroShare environment", "test_jupyter_env*.py"),
     ("ngen build, model libraries and t-route", "test_ngen_build*.py"),
     ("ngen_bmi: parameters and runs", "test_ngen_bmi*.py"),
+    ("Model plugins", "test_plugins*.py"),
 ]
 
 if __name__ == "__main__":

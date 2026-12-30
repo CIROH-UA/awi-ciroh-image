@@ -18,6 +18,10 @@ echo; echo "===== ngen_bmi package tests (pytest) ====="
 #    /dmod/datasets/static/vG_default_params.dat) when they don't exist. This
 #    image provides those paths on purpose (NGIAB compatibility), so nothing is
 #    remapped there; the remapping itself is irrelevant in this image.
+#    Also deselected: test_prep_env_rebuilt_when_python_changes. It requests
+#    Python 3.0 and 3.1 as stand-ins, which only works without uv on PATH; uv
+#    (installed in this image) refuses versions below 3.6. Drop this once the
+#    test in pkdash/ngen uses real versions.
 cd /ngen/ngen/tools/ngen-bmi && \
     "${VENV_PYTHON}" -m pytest -p no:cacheprovider -ra \
         --deselect tests/test_project.py::test_missing_library_is_mapped_to_local_build \
@@ -26,6 +30,7 @@ cd /ngen/ngen/tools/ngen-bmi && \
         --deselect tests/test_project.py::test_parameters_opens_a_localized_copy \
         --deselect tests/test_project.py::test_lasam_parameters_edit_ngiab_casam_configs \
         --deselect tests/test_project.py::test_missing_config_file_is_mapped_to_local_file \
+        --deselect tests/test_plugin_install.py::test_prep_env_rebuilt_when_python_changes \
         2>&1 | tee /tmp/ngen_bmi_pytest.log || status=1
 
 exit ${status}

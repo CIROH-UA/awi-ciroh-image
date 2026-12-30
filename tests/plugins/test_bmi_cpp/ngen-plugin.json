@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "name": "test_bmi_cpp",
+  "description": "ngen's own C++ BMI test model, built as a model plugin by the image smoke tests",
+  "bmi": {
+    "type": "bmi_c++",
+    "model_type_name": "test_bmi_cpp",
+    "library": "${prefix}/lib/libtestbmicppmodel.so"
+  },
+  "build": {
+    "command": ["bash", "build.sh"],
+    "prefix": "~/.local/test_bmi_cpp",
+    "env": { "PREFIX": "${prefix}" }
+  }
+}

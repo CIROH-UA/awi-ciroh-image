@@ -1,7 +1,7 @@
 ##########
 # ngen-bmi JupyterHub (2i2c / CIROH) user image
 #
-# Builds NextGen (ngen) from pkdash/ngen@ngen-bmi-troute with BMI C, BMI Fortran,
+# Builds NextGen (ngen) from pkdash/ngen@ngen-bmi-model-plugins with BMI C, BMI Fortran,
 # embedded Python, t-route routing and MPI, together with the hydrological
 # models ngen-bmi supports (all except UEB), the pymt_* Python BMI wrappers
 # (pkdash/BMI) and the `ngen_bmi` Python API. Users set model parameters and
@@ -9,11 +9,14 @@
 # where `python` resolves to the same environment.
 #
 # The compile toolchain is kept in the final image so that users can build
-# additional models in their own home directory.
+# additional BMI models in their own home directory and run them with the
+# installed ngen as model plugins (`ngen-bmi plugin install`, see
+# /ngen/ngen/doc/ADDING_A_MODEL_TO_AN_INSTALLED_NGEN.md).
 #
 # Stage graph:
 #   toolchain -> base -> ngen_clone -> ngen_build ---\
 #                        ngen_clone -> troute_build -- > final (toolchain + build outputs)
+#   toolchain -> boost_build -------------------------/
 #   toolchain ---------------------------------------/
 #
 # t-route is built from ngen's own extern/t-route submodule, so the routing
@@ -47,14 +50,31 @@ RUN boost=$(grep -m1 '#define BOOST_VERSION ' ${BOOST_ROOT}/include/boost/versio
     echo "Boost ${boost}" && test "${boost}" -ge 107900
 
 ###################################
+# Compiled Boost.Serialization for users' model plugins (e.g. UEB): the conda env
+# only has Boost's headers. Built with the system compiler, like the models are.
+FROM toolchain AS boost_build
+ARG BOOST_VERSION=1.79.0
+ARG BOOST_SHA256=475d589d51a7f8b3ba2ba4eda022b170e562ca3b760ee922c146b6c65856ef39
+RUN archive=boost_$(echo ${BOOST_VERSION} | tr . _) && cd /tmp && \
+    curl -fsSL --retry 3 -o boost.tar.bz2 \
+        https://archives.boost.io/release/${BOOST_VERSION}/source/${archive}.tar.bz2 && \
+    echo "${BOOST_SHA256}  boost.tar.bz2" | sha256sum -c - && \
+    tar -xjf boost.tar.bz2 && cd ${archive} && \
+    ./bootstrap.sh --with-toolset=gcc --with-libraries=serialization --prefix=/opt/boost && \
+    ./b2 install --prefix=/opt/boost toolset=gcc variant=release link=shared threading=multi && \
+    ls /opt/boost/lib/libboost_serialization.so && \
+    rm -rf /tmp/boost*
+
+###################################
 FROM toolchain AS base
 
 # Which ngen gets compiled in (and, through its extern/t-route submodule, which
-# t-route). The default is the branch with ngen_bmi's routing support; CI can't
+# t-route). The default is the branch with ngen_bmi's routing and model plugin
+# support (users add BMI models without rebuilding ngen); CI can't
 # pass build args, so the default is what CI builds and tests. Override with
 # e.g. --build-arg NGEN_BRANCH=ngen-bmi.
 ARG NGEN_REPO=pkdash/ngen
-ARG NGEN_BRANCH=ngen-bmi-troute
+ARG NGEN_BRANCH=ngen-bmi-model-plugins
 ENV NGEN_REPO=${NGEN_REPO} \
     NGEN_BRANCH=${NGEN_BRANCH}
 
@@ -211,10 +231,15 @@ ENV PATH=${NB_PYTHON_PREFIX}/bin:$PATH \
 COPY --from=ngen_build /ngen /ngen
 COPY --from=troute_build /ngen/ngen/extern/t-route/src/troute-*/dist/*.whl /tmp/troute-wheels/
 COPY --from=troute_build /tmp/troute_url /ngen/troute_url
+# Compiled Boost for users' model builds, in place of the header-only conda one
+# that ngen itself was compiled with
+COPY --from=boost_build /opt/boost /opt/boost
+ENV BOOST_ROOT=/opt/boost
 
 # Make every model library loadable without LD_LIBRARY_PATH
 RUN find /ngen/ngen/cmake_build /ngen/ngen/extern -name 'lib*.so*' -printf '%h\n' \
         | sort -u > /etc/ld.so.conf.d/ngen.conf && \
+    echo /opt/boost/lib > /etc/ld.so.conf.d/boost.conf && \
     cat /etc/ld.so.conf.d/ngen.conf && \
     ldconfig
 
@@ -236,7 +261,13 @@ COPY ngen-bmi/bin/ /opt/ngen-bmi/bin/
 COPY ngen-bmi/build/ /opt/ngen-bmi/build/
 COPY ngen-bmi/jupyter/ /opt/ngen-bmi/jupyter/
 COPY ngen-bmi/profile.d/ /opt/ngen-bmi/profile.d/
+# toolchain/bin: the system compilers and linker, which ngen-bmi-env.sh puts ahead
+# of the conda env's (those can't link in this image) for users' model builds
 RUN chmod 0755 /opt/ngen-bmi/bin/* && \
+    mkdir -p /opt/ngen-bmi/toolchain/bin && \
+    for tool in gcc g++ gfortran cc c++ cpp ld as ar nm ranlib strip; do \
+        test -x /usr/bin/${tool} && ln -s /usr/bin/${tool} /opt/ngen-bmi/toolchain/bin/ || exit 1; \
+    done && \
     ln -s /opt/ngen-bmi/bin/ngen /usr/local/bin/ngen && \
     ln -s /ngen/ngen/cmake_build/partitionGenerator /usr/local/bin/partitionGenerator
 

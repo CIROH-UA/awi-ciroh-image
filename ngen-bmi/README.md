@@ -1,6 +1,6 @@
 # ngen-bmi on JupyterHub
 
-This image runs [NextGen (ngen)](https://github.com/pkdash/ngen/tree/ngen-bmi) with the
+This image runs [NextGen (ngen)](https://github.com/pkdash/ngen/tree/ngen-bmi-model-plugins) with the
 **`ngen_bmi`** Python API. With it you set model parameters and run ngen from a notebook or a
 terminal.
 
@@ -158,14 +158,95 @@ Put your own work in your home directory.
   - **`ngen` follows the active environment.** While your environment is active
     (`VIRTUAL_ENV` set), the `ngen` wrapper uses it.
 
-- **Models.** The compilers (`gcc`, `g++`, `gfortran`), `cmake`, `ninja`, `pkg-config`, MPI,
-  the NetCDF/HDF5/UDUNITS headers and the BMI headers are all installed. The BMI headers are
-  in `/ngen/ngen/extern/bmi-cxx`, `/ngen/ngen/extern/iso_c_fortran_bmi` and
-  `/ngen/ngen/include`. Build a BMI model library in your home directory, and point
+- **Models.** See the next section.
+
+## Adding your own BMI model (model plugins)
+
+ngen loads a model's library when a run starts, so you can add a BMI model without rebuilding
+ngen. A model that ships an `ngen-plugin.json` file is a **model plugin**: `ngen-bmi plugin`
+builds it in your home directory, prepares runs and starts ngen. The full guide, including how to
+write a plugin file, is `/ngen/ngen/doc/ADDING_A_MODEL_TO_AN_INSTALLED_NGEN.md`.
+
+Example with the UEB snow model. Run it in a terminal, with your own GeoPackage, forcing file,
+dates and catchment ids:
+
+```bash
+mkdir -p "$(python -m site --user-site)"          # once, so the model's Python wrapper is found
+git clone -b ngen-plugin https://github.com/UCHIC/ueb_bmi.git ~/ueb_bmi
+CMAKE_GENERATOR=Ninja ngen-bmi plugin install ~/ueb_bmi
+ngen-bmi plugin list
+
+env -u PROJ_DATA -u PROJ_LIB -u GDAL_DATA \
+    ngen-bmi plugin prepare ueb --gpkg basin.gpkg --forcing forcings.nc \
+    --start 2010-12-01 --end 2011-01-31 --out ~/runs/basin-ueb --ids cat-1,cat-2 -- --synthetic
+ngen-bmi plugin run ~/runs/basin-ueb
+```
+
+- **`--synthetic`** is an option of UEB's own prepare tool; see the `ueb_bmi` README for it and the
+  others.
+- **`CMAKE_GENERATOR=Ninja`** avoids a `write jobserver: Bad file descriptor` error when a model
+  that uses MPI is built with `make`.
+- **`env -u PROJ_DATA ...`** is for prepare tools with their own Python environment. Otherwise they
+  read this image's PROJ database and can fail with `The EPSG code is unknown`.
+- **Forcing times.** UEB's prepare tool expects `Time` in seconds since 1970. The example
+  `/ngen/ngen/data/gauge_01073000/forcing.nc` stores nanoseconds, so it does not work unconverted.
+- **Where things go.** Plugins are registered in `~/.local/share/ngen/plugins`, and the built model
+  goes where the plugin file says (`~/.local/ueb` for UEB). Both survive a server restart. After
+  the image is updated, install the plugin again.
+- **Compilers.** Terminals and the "Python (ngen-bmi)" kernel use the system compilers, the ones
+  ngen is built with. `conda activate` switches back to conda's compilers, which cannot link here;
+  run `. /opt/ngen-bmi/bin/ngen-bmi-env.sh` afterwards to restore them. MPI and the NetCDF, HDF5
+  and UDUNITS headers are installed, and `BOOST_ROOT` points to Boost 1.79 with the compiled
+  `serialization` library. The BMI headers are in
+  `/ngen/ngen/extern/bmi-cxx`, `/ngen/ngen/extern/iso_c_fortran_bmi` and `/ngen/ngen/include`.
+- **Models without a plugin file** also work: build the library in your home directory and point
   `library_file` in the realization at its **absolute** path.
-  - **Setting parameters through `ngen_bmi`** also needs a `pymt_*` wrapper and a `bmi_setup`
-    catalog for the model, plus a `registry=` entry passed to `Project.load`. This is not
-    covered yet; a later version of this image will make it easier.
+
+### Run the plugin in a notebook
+
+Install the plugin first, as above, then start (or restart) the **Python (ngen-bmi)** kernel:
+
+```python
+import os
+from pathlib import Path
+from ngen_bmi import Project, plugins
+
+for v in ("PROJ_DATA", "PROJ_LIB", "GDAL_DATA"):   # same purpose as `env -u` above
+    os.environ.pop(v, None)
+
+run = plugins.prepare("ueb", gpkg="basin.gpkg", forcing="forcings.nc",
+                      start="2010-12-01", end="2011-01-31",
+                      out="~/runs/basin-ueb", ids=["cat-1"], extra=["--synthetic"])
+p = Project.from_run(run)
+p.module("ueb").set(rho=250)                       # p.module("ueb").parameters() lists them all
+result = p.run(Path.home() / "runs/ueb-exp1")
+result.catchment("cat-1")                          # DataFrame of outputs
+```
+
+### Chain the plugin with another model
+
+`chain_run` puts the plugin's model into an existing realization, in front of one of its models.
+Here UEB's water output (`SWIT`) becomes CFE's rain input, in place of what supplied it before:
+
+```python
+chained = plugins.chain_run(Path.home() / "runs/basin-ueb", "realization.json", "cfe")
+p = Project.from_run(chained.run_file)
+p.module("cfe").set(satdk=2e-5)
+result = p.run(Path.home() / "runs/ueb-cfe")
+```
+
+- **`realization.json`** is a realization that already includes CFE. If its relative paths start
+  from another folder, pass `base_root=`. For the bundled example that is `base_root=REPO_ROOT`
+  (`from ngen_bmi.registry import REPO_ROOT`).
+- **Other models.** Give the model's name in place of `"cfe"`. If its input has a different name
+  from CFE's, also pass a mapping, e.g. `mapping={"precipitation_rate": "SWIT"}` for LASAM.
+- **Period and forcing** come from the plugin's run, so its forcing file must also hold the
+  variables that the other models read.
+- **Warnings.** `not a declared output of any module` means `chain_run` could not confirm an input's
+  source from the realization alone. The bundled example prints several and still runs.
+
+All the options are in "Chaining a model into a base realization" in
+`/ngen/ngen/tools/ngen-bmi/README.md`.
 
 ## Known limitations
 
